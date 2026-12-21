@@ -3,7 +3,7 @@
 Every model turns preprocessed EGMs into one feature vector per EGM point; those
 vectors (with the point positions) are the input of LAB-GATr.
 
-    extractor.fit(egm, y, meta)        # train on the training patients (no-op if frozen)
+    extractor.fit(egm, y, meta, val)   # train on the training folds (no-op if frozen)
     features = extractor.transform(egm, meta)   # (n_points, feature_dim)
 
 egm  : (n_points, 512) preprocessed EGMs
@@ -16,7 +16,8 @@ class FeatureExtractor:
     name = "FeatureExtractor"
     trainable = False   # True: uses labels in fit(), so features must be made per fold
 
-    def fit(self, egm, y, meta):
+    def fit(self, egm, y, meta, val=None):
+        """val = (egm_val, y_val, meta_val): validation fold for early stopping (optional)."""
         return self
 
     def transform(self, egm, meta):

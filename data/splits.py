@@ -79,6 +79,24 @@ def point_split(meta, split_maps):
     return table.loc[key, "Split"].to_numpy(), table.loc[key, "Fold"].to_numpy()
 
 
+def stratified_cv_folds(split, fold):
+    """Stratified five-fold cross-validation on the training+validation maps (as in van
+    Dasselaar's thesis), on point level. split/fold come from point_split().
+
+    Yields (fold, train_idx, val_idx, test_idx) for every fold k: the maps of fold k are
+    the validation set, the maps of the other folds the training set. The test maps are
+    the same in every fold and are never used for training or early stopping.
+    """
+    split, fold = np.asarray(split), np.asarray(fold)
+    trainval = split == "trainval"
+    folds = sorted(set(fold[trainval]) - {0})
+    if len(folds) < 2:
+        raise ValueError("Too few maps for cross-validation (need at least 2 folds)")
+    test_idx = np.where(~trainval)[0]
+    for k in folds:
+        yield int(k), np.where(trainval & (fold != k))[0], np.where(trainval & (fold == k))[0], test_idx
+
+
 def leave_one_patient_out(meta):
     """Yield (test_patient, train_idx, test_idx) for every patient."""
     patients = meta["Patient_ID"].to_numpy()

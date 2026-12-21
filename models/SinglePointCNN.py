@@ -45,12 +45,13 @@ class SinglePointCNN(FeatureExtractor):
     def _inputs(self, egm, meta):
         return (np.asarray(egm, dtype=np.float32) / self.scale)[:, None, :]    # (n, 1, 512)
 
-    def fit(self, egm, y, meta):
+    def fit(self, egm, y, meta, val=None):
         torch.manual_seed(self.seed)
         self.scale = float(np.std(egm)) or 1.0   # one global scale from the training data
         x = self._inputs(egm, meta)
+        x_val, y_val = (self._inputs(val[0], val[2]), np.asarray(val[1])) if val is not None else (None, None)
         self.net = EGMCNN(in_channels=x.shape[1], embedding_dim=self.embedding_dim)
-        train_binary(self.net, x, np.asarray(y), **self.train_kwargs)
+        train_binary(self.net, x, np.asarray(y), x_val=x_val, y_val=y_val, **self.train_kwargs)
         return self
 
     def transform(self, egm, meta):

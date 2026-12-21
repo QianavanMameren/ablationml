@@ -8,20 +8,29 @@ from torch import nn
 
 
 def train_binary(net, x, y, param_groups=None, epochs=20, batch_size=64, lr=1e-3,
-                 weight_decay=1e-4, val_fraction=0.15, patience=5, device="cpu", seed=0, verbose=True):
+                 weight_decay=1e-4, val_fraction=0.15, patience=5, device="cpu", seed=0, verbose=True,
+                 x_val=None, y_val=None):
     """Train `net` (returns one logit per sample) with class-weighted BCE.
 
     x : numpy array (n, ...) inputs, y : (n,) 0/1 labels.
-    A stratified random part of the training points is kept apart for early stopping;
-    the weights of the epoch with the lowest validation loss are restored.
+    x_val, y_val : validation set (the validation fold of the cross-validation) used for
+    early stopping. If not given, a stratified random part of the training points is kept
+    apart instead. The weights of the epoch with the lowest validation loss are restored.
     """
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
 
-    # Stratified train/validation split
-    val_idx = np.concatenate([rng.permutation(np.where(y == c)[0])[:int(round(val_fraction * (y == c).sum()))]
-                              for c in (0, 1)])
-    train_idx = np.setdiff1d(np.arange(len(y)), val_idx)
+    if x_val is not None:
+        # Validation fold given: train on x, early stopping on x_val
+        train_idx = np.arange(len(y))
+        val_idx = np.arange(len(y), len(y) + len(y_val))
+        x = np.concatenate([x, np.asarray(x_val, dtype=x.dtype)])
+        y = np.concatenate([y, np.asarray(y_val)])
+    else:
+        # Stratified train/validation split
+        val_idx = np.concatenate([rng.permutation(np.where(y == c)[0])[:int(round(val_fraction * (y == c).sum()))]
+                                  for c in (0, 1)])
+        train_idx = np.setdiff1d(np.arange(len(y)), val_idx)
 
     # Positive class is rare: weight it by the class ratio
     n_pos = max(int(y[train_idx].sum()), 1)

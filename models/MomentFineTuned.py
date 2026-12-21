@@ -43,7 +43,8 @@ class MomentFineTuned(MomentModel):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.seed = seed
 
-    def fit(self, egm, y, meta):
+    def fit(self, egm, y, meta, val=None):
+        """val = (egm_val, y_val, meta_val): the validation fold, used for early stopping."""
         torch.manual_seed(self.seed)
         self.model = self._load_pretrained()
 
@@ -61,6 +62,8 @@ class MomentFineTuned(MomentModel):
         net = _MomentClassifier(self.model, self.model.config.d_model)
         param_groups = [{"params": encoder_params, "lr": self.lr_encoder},
                         {"params": net.head.parameters(), "lr": self.lr_head}]
+        x_val, y_val = (val[0].astype("float32"), val[1]) if val is not None else (None, None)
         train_binary(net, egm.astype("float32"), y, param_groups=param_groups, epochs=self.epochs,
-                     batch_size=self.batch_size, patience=2, device=self.device, seed=self.seed)
+                     batch_size=self.batch_size, patience=2, device=self.device, seed=self.seed,
+                     x_val=x_val, y_val=y_val)
         return self
