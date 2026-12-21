@@ -59,6 +59,22 @@ def save_all_features(path, meta, y, features, feature_names, split, fold):
     return path
 
 
+def save_feature_vectors_excel(result_dir, data_path, vectors, info):
+    """Save one feature vector per model (mean over all EGM points) to
+    <result_dir>/DD-MM-YYYY_feature_vectors_<input name>.xlsx: one sheet per model with
+    one row F_1 ... F_d, plus an Info sheet."""
+    os.makedirs(result_dir, exist_ok=True)
+    path = Path(result_dir) / f"{datetime.now():%d-%m-%Y}_feature_vectors_{Path(data_path).stem}.xlsx"
+    with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
+        for name, vector in vectors.items():
+            row = pd.DataFrame([vector], columns=[f"F_{i + 1}" for i in range(len(vector))])
+            row.insert(0, "Source_file", Path(data_path).name)
+            row.to_excel(writer, sheet_name=name[:31], index=False)
+        pd.DataFrame(list(info.items()), columns=["Item", "Value"]).astype(str) \
+            .to_excel(writer, sheet_name="Info", index=False)
+    return path
+
+
 def save_importance_excel(path, importance_tables, summary):
     """One sheet per extractor (feature, ROC AUC, rank, selected) + a summary sheet."""
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
