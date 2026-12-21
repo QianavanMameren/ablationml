@@ -1,0 +1,16 @@
+# Data and results: never in git (patient/synthetic data stays on the external drive)
+*.csv
+*.xlsx
+*.npy
+*.npz
+results/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# PyCharm / Claude Code local files
+.idea/workspace.xml
+.idea/claudeCodeEditorTabs.xml
+.idea/shelf/
