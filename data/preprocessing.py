@@ -6,8 +6,7 @@ Pipeline (step 1 of the project), the same as van Dasselaar's code (03_EXTRACT_F
     3. Band-pass filter 20-250 Hz    (4th-order Butterworth, zero-phase)
     4. Notch filter 50 Hz            (power-line interference, zero-phase)
     5. Amplitude check               (filtered EGM with |V| > 6 removed; in her code VAV becomes NaN)
-    6. Resample to 512 steps         (input length of MOMENT); full-length signals kept for the
-                                      handcrafted features
+    6. Resample to 512 steps         (input length of MOMENT); full-length filtered signals kept too
 
 The metadata columns (Patient_ID, Map, Point_ID, Label, positions, orientations) are
 not used as EGM input; they are carried along so every EGM can be traced back, and
@@ -62,7 +61,7 @@ class PreprocessedData:
     egm: np.ndarray       # (n_egms, n_steps) preprocessed signals, float32
     meta: pd.DataFrame    # metadata per EGM (same row order as egm)
     report: dict          # how many EGMs each step removed
-    egm_full: list = None # filtered EGMs at full length and original fs (for the handcrafted features)
+    egm_full: list = None # filtered EGMs at full length and original fs (before resampling)
 
 
 class EGMPreprocessor:

@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project version="4">
   <component name="ClaudeCodeEditorTabs">
-    <option name="activeSessionId" value="a8d00951-c1c4-49c7-96a4-5974182a4626" />
+    <option name="activeSessionId" value="302ecd67-48a7-4d1e-87c7-9ab32f88ff28" />
     <option name="openSessionIds">
       <list>
-        <option value="a8d00951-c1c4-49c7-96a4-5974182a4626" />
+        <option value="302ecd67-48a7-4d1e-87c7-9ab32f88ff28" />
       </list>
     </option>
     <option name="sessionPaths">
       <map>
-        <entry key="a8d00951-c1c4-49c7-96a4-5974182a4626" value="/sessions/86154899-c53a-4f00-9497-749aab8b83e3" />
+        <entry key="302ecd67-48a7-4d1e-87c7-9ab32f88ff28" value="/sessions/e382105c-1353-4135-ab0f-2410784eef28" />
       </map>
     </option>
     <option name="sessionTitles">
       <map>
-        <entry key="a8d00951-c1c4-49c7-96a4-5974182a4626" value="Momentmodel feature vectors from input.csv" />
+        <entry key="302ecd67-48a7-4d1e-87c7-9ab32f88ff28" value="MOMENT frozen EGM encoder" />
       </map>
     </option>
   </component>
