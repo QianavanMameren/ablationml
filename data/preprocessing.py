@@ -8,9 +8,10 @@ Pipeline (step 1 of the project), the same as van Dasselaar's code (03_EXTRACT_F
     5. Amplitude check               (filtered EGM with |V| > 6 removed; in her code VAV becomes NaN)
     6. Resample to 512 steps         (input length of MOMENT); full-length filtered signals kept too
 
-The metadata columns (Patient_ID, Map, Point_ID, Label, positions, orientations) are
-not used as EGM input; they are carried along so every EGM can be traced back, and
-positions/orientations go to LAB-GATr. EGMs may have a different number of samples per
+All columns that are not EGM samples (EGM_1 ... EGM_n) are kept as metadata with their
+original names (Patient_ID, Map, Point_ID, Label, positions, orientations and any other
+CARTO column). They are not used as EGM input; they are carried along so every EGM can
+be traced back, and positions/orientations go to LAB-GATr. EGMs may have a different number of samples per
 patient: each EGM is processed at its own length (empty trailing cells are ignored).
 """
 
@@ -21,9 +22,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy import signal
-
-META_COLUMNS = ["Patient_ID", "Map", "Point_ID", "Label", "Position_X", "Position_Y", "Position_Z",
-                "Orientation_X", "Orientation_Y", "Orientation_Z"]
 
 
 def load_raw_data(path):
@@ -90,7 +88,8 @@ class EGMPreprocessor:
     def _split(df):
         """Split a raw table into metadata and a list of EGMs of variable length."""
         egm_cols = [c for c in df.columns if str(c).startswith("EGM_")]
-        meta = df[[c for c in META_COLUMNS if c in df.columns]].reset_index(drop=True)
+        # All other CARTO columns are kept as metadata (in their original order and names)
+        meta = df[[c for c in df.columns if c not in egm_cols]].reset_index(drop=True)
         values = df[egm_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
         egms = []
         for row in values:

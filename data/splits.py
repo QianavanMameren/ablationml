@@ -1,15 +1,20 @@
 """Data splits.
 
-joanne_map_split reproduces van Dasselaar's split (M3_JD_Kubeflow/02_LABGATR_CV.ipynb):
-  - unit = one map (each map is one LAB-GATr sample)
-  - stratification bins: 10 quantile bins of the number of STD points per map
-  - 20 test maps: train_test_split(test_size=20, stratify=bins, random_state=42)
-  - 5 folds on the other maps: StratifiedKFold(5, shuffle=True, random_state=42)
-In her notebook the order of the maps is the order of os.listdir() on Kubeflow. Here
-maps are ordered by her file name (df_<patient>_<map>.csv) sorted alphabetically; if her
-listdir order was different the split differs. Use SPLIT_FILE to load an exported split.
+The split is made per PATIENT: all maps (and so all EGMs) of one patient are always in the
+same set (test, or the same CV fold). Otherwise EGMs of one patient could end up in both
+training and testing, and the results would be too optimistic.
 
-leave_one_patient_out is kept for small data sets / quick checks.
+patient_group_split follows van Dasselaar's procedure (M3_JD_Kubeflow/02_LABGATR_CV.ipynb),
+but with the patient instead of the map as unit:
+  - stratification bins: 10 quantile bins of the number of STD points per patient
+  - test patients: train_test_split(test_size=test_fraction, stratify=bins, random_state=42)
+  - 5 folds on the other patients: StratifiedKFold(5, shuffle=True, random_state=42)
+
+Her own split was made per map. A split file (e.g. hers, exported on Kubeflow) is
+therefore checked: if one patient's maps are in different sets, an error is raised.
+
+get_split is the entry point used by main.py: it loads a split file if one is given,
+and otherwise makes the patient split above.
 """
 
 from pathlib import Path
@@ -23,42 +28,51 @@ def map_file_name(patient, map_name):
     return f"df_{patient}_{map_name}.csv"
 
 
-def joanne_map_split(meta, y, n_test=20, n_folds=5, n_bins=10, seed=42):
+def patient_group_split(meta, y, test_fraction=0.2, n_folds=5, n_bins=10, seed=42):
     """Return a DataFrame with one row per map: Patient_ID, Map, File, N_points, N_STD,
-    Split ('test' or 'trainval'), Fold (1..n_folds = validation fold, 0 for test maps)."""
+    Split ('test' or 'trainval'), Fold (1..n_folds = validation fold, 0 for test maps).
+    The split itself is made on patients, so all maps of a patient get the same Split/Fold."""
     from sklearn.model_selection import StratifiedKFold, train_test_split
     from sklearn.preprocessing import KBinsDiscretizer
 
-    maps = (pd.DataFrame({"Patient_ID": meta["Patient_ID"].to_numpy(), "Map": meta["Map"].to_numpy(), "y": y})
+    maps = (pd.DataFrame({"Patient_ID": meta["Patient_ID"].astype(str).to_numpy(),
+                          "Map": meta["Map"].to_numpy(), "y": y})
             .groupby(["Patient_ID", "Map"], sort=False)["y"].agg(N_points="size", N_STD="sum").reset_index())
     maps["File"] = [map_file_name(p, m) for p, m in zip(maps.Patient_ID, maps.Map)]
     maps = maps.sort_values("File").reset_index(drop=True)
-    n = len(maps)
 
-    # Small data sets (e.g. the synthetic test file): scale the test set and folds down
-    n_test = n_test if n >= n_test + n_folds * 2 else max(1, round(0.2 * n))
+    # One row per patient: total number of STD points over all of its maps
+    patients = maps.groupby("Patient_ID")["N_STD"].sum().reset_index().sort_values("Patient_ID")
+    patients = patients.reset_index(drop=True)
+    n = len(patients)
+    if n < 2:
+        raise ValueError("At least 2 patients are needed to make a split")
+
+    n_test = max(1, round(test_fraction * n))
     n_folds = min(n_folds, n - n_test)
 
     try:
         bins = KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="quantile") \
-            .fit_transform(maps[["N_STD"]].to_numpy(dtype=float)).astype(int).ravel()
+            .fit_transform(patients[["N_STD"]].to_numpy(dtype=float)).astype(int).ravel()
         train_val, test = train_test_split(np.arange(n), test_size=n_test, stratify=bins, random_state=seed)
-    except ValueError:                      # too few maps per bin to stratify
+    except ValueError:                      # too few patients per bin to stratify
         bins = np.zeros(n, dtype=int)
         train_val, test = train_test_split(np.arange(n), test_size=n_test, random_state=seed)
 
-    maps["Split"], maps["Fold"] = "trainval", 0
-    maps.loc[test, "Split"] = "test"
+    patients["Split"], patients["Fold"] = "trainval", 0
+    patients.loc[test, "Split"] = "test"
     if n_folds >= 2:
         try:
-            folds = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed).split(train_val, bins[train_val])
-            folds = list(folds)
+            folds = list(StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
+                         .split(train_val, bins[train_val]))
         except ValueError:
             from sklearn.model_selection import KFold
             folds = list(KFold(n_splits=n_folds, shuffle=True, random_state=seed).split(train_val))
         for k, (_, val) in enumerate(folds, 1):
-            maps.loc[train_val[val], "Fold"] = k
-    return maps
+            patients.loc[train_val[val], "Fold"] = k
+
+    # Every map gets the Split/Fold of its patient
+    return maps.merge(patients[["Patient_ID", "Split", "Fold"]], on="Patient_ID", how="left")
 
 
 def load_split_file(path):
@@ -66,6 +80,16 @@ def load_split_file(path):
     split = pd.read_csv(path)
     split["Patient_ID"] = split["Patient_ID"].astype(str)
     return split
+
+
+def check_patient_groups(split_maps):
+    """Raise an error if the maps of one patient are in different sets (test / different folds)."""
+    groups = split_maps.assign(Patient_ID=split_maps["Patient_ID"].astype(str)) \
+        .groupby("Patient_ID")[["Split", "Fold"]].nunique()
+    mixed = groups[(groups["Split"] > 1) | (groups["Fold"] > 1)].index.tolist()
+    if mixed:
+        raise ValueError(f"The maps of {len(mixed)} patient(s) are in different sets "
+                         f"(data leakage between training and testing): {mixed}")
 
 
 def point_split(meta, split_maps):
@@ -80,26 +104,35 @@ def point_split(meta, split_maps):
 
 
 def stratified_cv_folds(split, fold):
-    """Stratified five-fold cross-validation on the training+validation maps (as in van
+    """Stratified five-fold cross-validation on the training+validation patients (as in van
     Dasselaar's thesis), on point level. split/fold come from point_split().
 
-    Yields (fold, train_idx, val_idx, test_idx) for every fold k: the maps of fold k are
-    the validation set, the maps of the other folds the training set. The test maps are
-    the same in every fold and are never used for training or early stopping.
+    Yields (fold, train_idx, val_idx, test_idx) for every fold k: the patients of fold k are
+    the validation set, the patients of the other folds the training set. The test patients
+    are the same in every fold and are never used for training or early stopping.
     """
     split, fold = np.asarray(split), np.asarray(fold)
     trainval = split == "trainval"
     folds = sorted(set(fold[trainval]) - {0})
     if len(folds) < 2:
-        raise ValueError("Too few maps for cross-validation (need at least 2 folds)")
+        raise ValueError("Too few patients for cross-validation (need at least 2 folds)")
     test_idx = np.where(~trainval)[0]
     for k in folds:
         yield int(k), np.where(trainval & (fold != k))[0], np.where(trainval & (fold == k))[0], test_idx
 
 
-def leave_one_patient_out(meta):
-    """Yield (test_patient, train_idx, test_idx) for every patient."""
-    patients = meta["Patient_ID"].to_numpy()
-    for patient in np.unique(patients):
-        test = patients == patient
-        yield patient, np.where(~test)[0], np.where(test)[0]
+def get_split(meta, y, split_file=None):
+    """Per EGM: Split ('test' / 'trainval') and Fold (1-5, 0 = test).
+
+    Uses the split file if given, otherwise makes a patient split. Either way all EGMs
+    of one patient are in the same set (checked).
+    Returns split (n,), fold (n,) and the table with one row per map (to save with the results).
+    """
+    if split_file:
+        split_maps = load_split_file(split_file)
+    else:
+        print("No SPLIT_FILE given - making a new split per patient")
+        split_maps = patient_group_split(meta, y)
+    check_patient_groups(split_maps)
+    split, fold = point_split(meta, split_maps)
+    return split, fold, split_maps

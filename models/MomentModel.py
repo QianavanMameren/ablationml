@@ -61,10 +61,6 @@ class MomentModel(FeatureExtractor):
         mask = mask.reshape(n_signals * n_windows, self.SEQ_LEN)
         return data, mask, n_windows
 
-    def simulate(self, egm):
-        """One feature vector for the whole file: mean over all EGMs, shape (d_model,)."""
-        return self.transform(egm).mean(axis=0)
-
     @torch.no_grad()
     def transform(self, egm, meta=None):
         """egm: array (n_egms, n_samples) of preprocessed EGMs (NaN = missing).
