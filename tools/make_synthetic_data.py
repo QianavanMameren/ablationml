@@ -3,6 +3,7 @@
 Columns: Patient_ID, Map, Point_ID, Label, Position_X, Position_Y, Position_Z, EGM_1 ... EGM_2500
   - Patient_ID  text with leading zeros ("001")
   - Map         "1-LA" (first map) or "1-1-ReLA" (second map of the same patient)
+  - 8 patients (001-008), three of them with two maps -> 11 files
   - Point_ID    integer
   - Label       "CFAE1" / "CFAE2" (= STD), "None", or "ablation" (removed by preprocessing)
   - Position    decimal (mm), points on an ellipsoid shaped like a left atrium
@@ -27,11 +28,20 @@ FS = 1000           # Hz
 N_SAMPLES = 2500    # 2.5 s
 MAX_MV = 0.1        # |EGM| never above this
 
-# (patient, map, number of points, seed). Patient 001 has two maps -> two files.
+# (patient, map, number of points, seed). 8 patients; 001, 004 and 007 have a second
+# map (redo, 1-1-ReLA) -> 11 files. The first three are the original test files.
 MAPS = [
     ("001", "1-LA",     220, 1),
     ("001", "1-1-ReLA", 160, 2),
     ("002", "1-LA",     200, 3),
+    ("003", "1-LA",     180, 4),
+    ("004", "1-LA",     210, 5),
+    ("004", "1-1-ReLA", 150, 6),
+    ("005", "1-LA",     190, 7),
+    ("006", "1-LA",     230, 8),
+    ("007", "1-LA",     170, 9),
+    ("007", "1-1-ReLA", 140, 10),
+    ("008", "1-LA",     200, 11),
 ]
 
 

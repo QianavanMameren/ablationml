@@ -51,7 +51,9 @@ SEED = 0
 # Models and their settings. Put # before a line to skip that model.
 EXTRACTORS = {
     "MomentFrozen":    lambda: MomentModel(model_name="AutonLab/MOMENT-1-large"),
-    "MomentFineTuned": lambda: MomentFineTuned(model_name="AutonLab/MOMENT-1-small", n_unfrozen_blocks=2,
+    # Same model size as MomentFrozen, so the only difference is the fine-tuning (GPU advised)
+    # 6 of the 24 encoder blocks are trained (25%, the same share as 2 of 8 in MOMENT-1-small)
+    "MomentFineTuned": lambda: MomentFineTuned(model_name="AutonLab/MOMENT-1-large", n_unfrozen_blocks=6,
                                                epochs=5, seed=SEED),
     "CNN":             lambda: SinglePointCNN(embedding_dim=128, epochs=30, seed=SEED),
 }
