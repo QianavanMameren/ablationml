@@ -24,12 +24,43 @@ import pandas as pd
 from scipy import signal
 
 
+# Always kept as text: Patient_ID keeps its leading zeros ("001"), Label keeps "None"
+TEXT_COLUMNS = {"Patient_ID", "Map", "Label"}
+
+
+def _read_csv(source):
+    """Read a CSV with metadata as text (no "None" -> empty, no "001" -> 1); EGM_ columns as numbers."""
+    columns = pd.read_csv(source, nrows=0).columns
+    if hasattr(source, "seek"):
+        source.seek(0)
+    egm_cols = [c for c in columns if str(c).startswith("EGM_")]
+    return pd.read_csv(source, dtype={c: str for c in columns if c not in egm_cols},
+                       keep_default_na=False, na_values={c: ["", "NaN", "nan"] for c in egm_cols},
+                       low_memory=False)
+
+
+def _restore_numbers(df):
+    """Metadata columns that only hold numbers (Point_ID, positions, ...) become numeric
+    again; TEXT_COLUMNS and columns with any text stay text. EGM_ columns are converted
+    in EGMPreprocessor."""
+    for col in df.columns:
+        if col in TEXT_COLUMNS or str(col).startswith("EGM_"):
+            continue
+        values = df[col].astype(str).str.strip()
+        numbers = pd.to_numeric(values.replace("", np.nan), errors="coerce")
+        if numbers.notna().sum() == (values != "").sum():
+            df[col] = numbers
+    return df
+
+
 def load_raw_data(path):
     """Read the raw data directly from its location (e.g. the external hard drive).
 
     path can be one .csv/.xlsx file, or a folder with one file per map (like Joanne's
-    EXCEL_RAW folder with Data_Structure_<patient>_<map>.csv). The synthetic Excel files
+    EXCEL_RAW folder with Data_Structure_<patient>_<map>.csv). Some synthetic Excel files
     store every row as one comma-separated text cell in column A; that case is detected.
+    Metadata is read as text first (so "001" and "None" stay as written), then columns
+    that only hold numbers are made numeric again.
     """
     path = Path(path)
     if not path.exists():
@@ -41,17 +72,17 @@ def load_raw_data(path):
         return pd.concat([load_raw_data(p) for p in files], ignore_index=True)
 
     if path.suffix.lower() == ".csv":
-        return pd.read_csv(path, low_memory=False)
+        return _restore_numbers(_read_csv(path))
 
-    df = pd.read_excel(path, sheet_name=0, header=None, dtype=str, engine="openpyxl")
+    df = pd.read_excel(path, sheet_name=0, header=None, dtype=str, keep_default_na=False, engine="openpyxl")
     if df.shape[1] == 1 and "," in str(df.iloc[0, 0]):
         # Whole row is one comma-separated string: parse it as CSV
-        text = "\n".join(df.iloc[:, 0].dropna().astype(str))
-        return pd.read_csv(io.StringIO(text), low_memory=False)
+        text = "\n".join(v for v in df.iloc[:, 0].astype(str) if v.strip())
+        return _restore_numbers(_read_csv(io.StringIO(text)))
 
     # Normal Excel layout: first row is the header
     df.columns = df.iloc[0]
-    return df.iloc[1:].reset_index(drop=True)
+    return _restore_numbers(df.iloc[1:].reset_index(drop=True))
 
 
 @dataclass
