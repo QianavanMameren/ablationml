@@ -8,6 +8,10 @@ Pipeline (step 1 of the project), the same as van Dasselaar's code (03_EXTRACT_F
     5. Amplitude check               (filtered EGM with |V| > 6 removed; in her code VAV becomes NaN)
     6. Resample to 512 steps         (input length of MOMENT); full-length filtered signals kept too
 
+With Joanne's cohort as master point list (data/cohort.py) use remove_points=False: steps
+1, 2 and 5 were already done by her, so only filtering (3-4) and resampling (6) are applied
+and every input EGM comes out, in the same order.
+
 All columns that are not EGM samples (EGM_1 ... EGM_n) are kept as metadata with their
 original names (Patient_ID, Map, Point_ID, Label, positions, orientations and any other
 CARTO column). They are not used as EGM input; they are carried along so every EGM can
@@ -98,7 +102,14 @@ class EGMPreprocessor:
     def __init__(self, fs=1000.0, remove_ablation=True, max_amplitude_mv=6.0, amplitude_measure="peak",
                  std_exclusion_radius_mm=2.0,
                  bandpass_hz=(20.0, 250.0), bandpass_order=4,
-                 notch_hz=50.0, notch_q=30.0, n_steps=512):
+                 notch_hz=50.0, notch_q=30.0, n_steps=512, remove_points=True, keep_full=True):
+        # remove_points=False: master-list mode (Joanne's cohort, data/cohort.py). Her list already
+        # removed ablation points, non-STD points within 2 mm of STD and EGMs above 6 mV, so here
+        # NO point is removed: only filtering and resampling, output 1:1 in the input order. An EGM
+        # that cannot be filtered then raises an error instead of being dropped silently.
+        self.remove_points = remove_points
+        # keep_full=False: do not keep the full-length filtered EGMs (saves memory on the full cohort)
+        self.keep_full = keep_full
         self.fs = fs                              # sampling frequency of the raw EGMs (Hz)
         self.remove_ablation = remove_ablation
         self.max_amplitude_mv = max_amplitude_mv  # EGMs above this voltage are removed (artefacts)
@@ -145,20 +156,23 @@ class EGMPreprocessor:
         keep = np.ones(len(egms), dtype=bool)
 
         # 1. Remove ablation points
-        if self.remove_ablation and "Label" in meta:
+        if self.remove_points and self.remove_ablation and "Label" in meta:
             is_ablation = meta["Label"].astype(str).str.lower().str.contains("ablation").to_numpy()
             keep &= ~is_ablation
             report["removed_ablation"] = int(is_ablation.sum())
 
         # 2. Remove non-STD points near an STD point (possibly unlabelled STD -> false negatives)
-        if self.std_exclusion_radius_mm:
+        if self.remove_points and self.std_exclusion_radius_mm:
             near = self._near_std(meta, keep)
             report["removed_near_std"] = int(near.sum())
             keep &= ~near
 
         # Signals too short to filter are unusable
         min_len = 3 * (2 * self.bandpass_order + 1) * 2  # filtfilt padding requirement
-        too_short = np.array([len(s) <= min_len for s in egms])
+        too_short = np.array([len(s) <= min_len for s in egms], dtype=bool)
+        if not self.remove_points and too_short.any():
+            raise ValueError(f"{int(too_short.sum())} EGMs are too short to filter (master-list mode "
+                             f"removes no points)")
         report["removed_too_short"] = int((too_short & keep).sum())
         keep &= ~too_short
 
@@ -166,18 +180,20 @@ class EGMPreprocessor:
         filtered = {i: self._filter(egms[i]) for i in np.where(keep)[0]}
 
         # 5. Amplitude check on the filtered signal (voltage above max -> artefact / ventricular)
-        for i, sig in filtered.items():
-            amplitude = np.ptp(sig) if self.amplitude_measure == "peak_to_peak" else np.max(np.abs(sig))
-            if amplitude > self.max_amplitude_mv:
-                keep[i] = False
-        report["removed_amplitude"] = int(len(filtered) - keep.sum())
+        if self.remove_points:
+            for i, sig in filtered.items():
+                amplitude = np.ptp(sig) if self.amplitude_measure == "peak_to_peak" else np.max(np.abs(sig))
+                if amplitude > self.max_amplitude_mv:
+                    keep[i] = False
+            report["removed_amplitude"] = int(len(filtered) - keep.sum())
 
-        # 6. Resample to n_steps; keep the full-length filtered signal as well
+        # 6. Resample to n_steps; keep the full-length filtered signal as well (if keep_full)
         idx = np.where(keep)[0]
         out = np.empty((len(idx), self.n_steps), dtype=np.float32)
-        full = []
+        full = [] if self.keep_full else None
         for k, i in enumerate(idx):
-            full.append(filtered[i].astype(np.float32))
+            if self.keep_full:
+                full.append(filtered[i].astype(np.float32))
             out[k] = signal.resample(filtered[i], self.n_steps)
 
         report["output"] = len(idx)

@@ -13,6 +13,15 @@ but with the patient instead of the map as unit:
 Her own split was made per map. A split file (e.g. hers, exported on Kubeflow) is
 therefore checked: if one patient's maps are in different sets, an error is raised.
 
+split_b makes the split used for the real data (decision 29-12-2026, "split B"):
+  - test: exactly Joanne's 20 test maps (her EXCEL_MODEL_OUTPUT folder)
+  - excluded: the other maps of those test patients ("sibling maps", 7 maps of 6 patients);
+    in her split they were in training/validation, which leaks the test patients' atria
+  - trainval: the remaining maps, in 5 folds with StratifiedGroupKFold: stratified on her
+    10 quantile bins of the number of STD points per map (bins computed on all maps, as
+    she did), grouped by patient so all maps of a patient are in the same fold
+tools/make_split_b.py writes it once to a CSV, which main.py then uses as SPLIT_FILE.
+
 get_split is the entry point used by main.py: it loads a split file if one is given,
 and otherwise makes the patient split above.
 """
@@ -75,16 +84,54 @@ def patient_group_split(meta, y, test_fraction=0.2, n_folds=5, n_bins=10, seed=4
     return maps.merge(patients[["Patient_ID", "Split", "Fold"]], on="Patient_ID", how="left")
 
 
+def split_b(cohort, test_maps, n_folds=5, n_bins=10, seed=42):
+    """Split B on Joanne's cohort (see the module docstring).
+
+    cohort    : one row per point with Patient_ID, Map, Map_file, Label (data/cohort.py)
+    test_maps : set of (Patient_ID, Map_file) of her 20 test maps
+    Returns one row per map: Patient_ID, Map, Map_file, File, N_points, N_STD,
+    Split ('test' / 'trainval' / 'excluded') and Fold (1..n_folds for trainval, 0 otherwise).
+    """
+    from sklearn.model_selection import StratifiedGroupKFold
+    from sklearn.preprocessing import KBinsDiscretizer
+
+    maps = (cohort.groupby(["Patient_ID", "Map", "Map_file"], sort=True)["Label"]
+            .agg(N_points="size", N_STD="sum").reset_index())
+    maps["File"] = [map_file_name(p, m) for p, m in zip(maps.Patient_ID, maps.Map_file)]
+    keys = list(zip(maps.Patient_ID, maps.Map_file))
+    unknown = set(test_maps) - set(keys)
+    if unknown:
+        raise ValueError(f"Test maps not in the cohort: {sorted(unknown)}")
+
+    is_test = np.array([k in test_maps for k in keys])
+    test_patients = set(maps.Patient_ID[is_test])
+    is_excluded = ~is_test & maps.Patient_ID.isin(test_patients).to_numpy()
+    maps["Split"] = np.where(is_test, "test", np.where(is_excluded, "excluded", "trainval"))
+    maps["Fold"] = 0
+
+    # Her stratification: 10 quantile bins of the number of STD points per map, on all maps
+    bins = KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="quantile") \
+        .fit_transform(maps[["N_STD"]].to_numpy(dtype=float)).astype(int).ravel()
+    trainval = np.where(maps.Split == "trainval")[0]
+    folds = StratifiedGroupKFold(n_splits=n_folds, shuffle=True, random_state=seed) \
+        .split(trainval, bins[trainval], groups=maps.Patient_ID.to_numpy()[trainval])
+    for k, (_, val) in enumerate(folds, 1):
+        maps.loc[trainval[val], "Fold"] = k
+    return maps
+
+
 def load_split_file(path):
-    """Load a split exported earlier (or from Kubeflow) with columns Patient_ID, Map, Split, Fold."""
-    split = pd.read_csv(path)
-    split["Patient_ID"] = split["Patient_ID"].astype(str)
+    """Load a split exported earlier (or from Kubeflow) with columns Patient_ID, Map, Split, Fold.
+    Patient_ID and Map are read as text, so "001" keeps its leading zeros."""
+    split = pd.read_csv(path, dtype={"Patient_ID": str, "Map": str, "Map_file": str})
     return split
 
 
 def check_patient_groups(split_maps):
-    """Raise an error if the maps of one patient are in different sets (test / different folds)."""
-    groups = split_maps.assign(Patient_ID=split_maps["Patient_ID"].astype(str)) \
+    """Raise an error if the maps of one patient are in different sets (test / different folds).
+    'excluded' maps (split B) are left out of the check: they are not used at all."""
+    used = split_maps[split_maps["Split"] != "excluded"]
+    groups = used.assign(Patient_ID=used["Patient_ID"].astype(str)) \
         .groupby("Patient_ID")[["Split", "Fold"]].nunique()
     mixed = groups[(groups["Split"] > 1) | (groups["Fold"] > 1)].index.tolist()
     if mixed:
@@ -116,7 +163,7 @@ def stratified_cv_folds(split, fold):
     folds = sorted(set(fold[trainval]) - {0})
     if len(folds) < 2:
         raise ValueError("Too few patients for cross-validation (need at least 2 folds)")
-    test_idx = np.where(~trainval)[0]
+    test_idx = np.where(split == "test")[0]          # 'excluded' maps (split B) are never used
     for k in folds:
         yield int(k), np.where(trainval & (fold != k))[0], np.where(trainval & (fold == k))[0], test_idx
 
