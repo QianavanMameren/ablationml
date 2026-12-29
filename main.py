@@ -10,15 +10,19 @@
              MomentFineTuned / CNN: trained once per fold (on the other 4 folds, early
              stopping on fold k); test patients are never used for training.
   6. Feature vector: one per EGM (no averaging).
-  7. Export  per model (and per fold for the trained models):
-               features.xlsx                  all raw CARTO columns except EGM_ + STD, Split, Fold, F_1..F_d
-               LABGATR_INPUT/df_<patient>_<map>.csv   one CSV per map in Joanne's LAB-GATr format
+  7. Export  features.xlsx: all raw CARTO columns except EGM_ + STD, Split, Fold, F_1..F_d
+             (features not normalised).
+             LABGATR_INPUT/df_<patient>_<map>.csv: one CSV per map in Joanne's LAB-GATr format,
+             features min-max normalised per fold on the training patients of that fold
+             (the folds that are not fold k, never test), + minmax_parameters.csv.
 
 Results: RESULT_DIR/<DD-MM-YYYY>_<input name>/
     split_maps.csv
-    MomentFrozen/                 features.xlsx + LABGATR_INPUT/
-    MomentFineTuned/fold1..fold5/ features.xlsx + LABGATR_INPUT/
-    CNN/fold1..fold5/             features.xlsx + LABGATR_INPUT/
+    MomentFrozen/                 features.xlsx  +  fold1..fold5/ LABGATR_INPUT/ + minmax_parameters.csv
+    MomentFineTuned/fold1..fold5/ features.xlsx + LABGATR_INPUT/ + minmax_parameters.csv
+    CNN/fold1..fold5/             features.xlsx + LABGATR_INPUT/ + minmax_parameters.csv
+With fewer than 2 folds (very small data) there are no fold folders: the min-max is then
+fitted on all trainval patients.
 """
 
 import hashlib
@@ -74,11 +78,16 @@ def frozen_features_cached(extractor, egm, cache_dir):
     return features
 
 
-def save_outputs(out_dir, table):
-    """Both results from the same per-EGM table."""
-    save_excel(table, Path(out_dir) / "features.xlsx")
-    save_labgatr_csvs(table, Path(out_dir) / "LABGATR_INPUT")
-    print(f"  saved to {out_dir}")
+def fold_train_masks(split, fold):
+    """Per LAB-GATr fold k: which EGMs are training data (trainval patients not in fold k).
+    These are used to fit the min-max normalisation of that fold. With fewer than 2 folds:
+    {None: all trainval EGMs}."""
+    split, fold = np.asarray(split), np.asarray(fold)
+    trainval = split == "trainval"
+    folds = sorted(set(fold[trainval]) - {0})
+    if len(folds) < 2:
+        return {None: trainval}
+    return {int(k): trainval & (fold != k) for k in folds}
 
 
 def main():
@@ -101,14 +110,21 @@ def main():
     print(split_maps.groupby(["Split", "Fold"]).agg(patients=("Patient_ID", "nunique"), maps=("Map", "size")))
 
     # 5-7. Model -> feature vector per EGM -> export
+    train_masks = fold_train_masks(split, fold)
     for name, make in EXTRACTORS.items():
         print(f"\n=== {name} ===")
         start = time.time()
         extractor = make()
         if not extractor.trainable:
-            # Frozen: no labels used -> one set of features for all EGMs
+            # Frozen: no labels used -> one set of features for all EGMs (one Excel), but the
+            # min-max of the LAB-GATr CSVs is fitted per fold on that fold's training patients
             features = frozen_features_cached(extractor, egm, Path(RESULT_DIR) / "cache")
-            save_outputs(out / name, per_egm_table(meta, y, split, fold, features))
+            table = per_egm_table(meta, y, split, fold, features)
+            save_excel(table, out / name / "features.xlsx")
+            for k, train_mask in train_masks.items():
+                fold_dir = out / name / f"fold{k}" if k is not None else out / name
+                save_labgatr_csvs(table, fold_dir / "LABGATR_INPUT", train_mask)
+            print(f"  saved to {out / name}")
         else:
             # Trained: one model per fold, never sees its validation fold or the test patients
             for k, train, val, test in stratified_cv_folds(split, fold):
@@ -117,7 +133,10 @@ def main():
                 extractor.fit(egm[train], y[train], meta.iloc[train].reset_index(drop=True),
                               val=(egm[val], y[val], meta.iloc[val].reset_index(drop=True)))
                 features = extractor.transform(egm, meta)
-                save_outputs(out / name / f"fold{k}", per_egm_table(meta, y, split, fold, features))
+                table = per_egm_table(meta, y, split, fold, features)
+                save_excel(table, out / name / f"fold{k}" / "features.xlsx")
+                save_labgatr_csvs(table, out / name / f"fold{k}" / "LABGATR_INPUT", train_masks[k])
+                print(f"  saved to {out / name / f'fold{k}'}")
         print(f"  {features.shape[1]} features per EGM ({time.time() - start:.0f} s)")
 
 
