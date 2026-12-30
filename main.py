@@ -5,7 +5,8 @@
   2. Split   split B (SPLIT_FILE, tools/make_split_b.py): her 20 test maps, the 7 sibling maps
              of her test patients excluded, 5 folds on the other 108 maps, grouped by patient.
   3. EGMs    from the raw files (RAW_DIR), per map, matched on Point_ID, labels checked.
-  4. Preprocess  band-pass 20-250 Hz, notch 50 Hz, length 512. No point is removed: she already
+  4. Preprocess  band-pass 20-250 Hz, notch 50 Hz, length 512 (CNN_2500: the full 2500
+             samples, not resampled). No point is removed: she already
              removed ablation points, the 2 mm points and EGMs above 6 mV.
   5. Model   Handcrafted (her 18 features, baseline) and MomentFrozen: no training, features
              computed once. MomentFineTuned / CNN: trained per fold (on the other 4 folds, early
@@ -24,6 +25,7 @@ Results: RESULT_DIR/<DD-MM-YYYY>_<split file name>/
     MomentFrozen/                 EXCEL/  +  fold1..fold5/ LABGATR_INPUT/ + LABGATR_INPUT_FULL/ + the two .csv
     MomentFineTuned/fold1..fold5/ EXCEL/ + LABGATR_INPUT/ + LABGATR_INPUT_FULL/ + the two .csv
     CNN/fold1..fold5/             EXCEL/ + LABGATR_INPUT/ + LABGATR_INPUT_FULL/ + the two .csv
+    CNN_2500/fold1..fold5/        same as CNN
 """
 
 import hashlib
@@ -66,7 +68,11 @@ EXTRACTORS = {
     "MomentFineTuned": lambda cohort: MomentFineTuned(model_name="AutonLab/MOMENT-1-large", n_unfrozen_blocks=6,
                                                       epochs=5, seed=SEED),
     "CNN":             lambda cohort: SinglePointCNN(embedding_dim=128, epochs=30, seed=SEED),
+    # Same CNN and settings, but on the full EGM (2500 samples at 1000 Hz) instead of 512
+    "CNN_2500":        lambda cohort: SinglePointCNN(embedding_dim=128, epochs=30, seed=SEED),
 }
+# EGM length per model; models that are not listed get 512 samples (input length of MOMENT)
+N_STEPS = {"CNN_2500": 2500}
 # --------------------------------------------------------------------------------------
 
 
@@ -78,14 +84,14 @@ def select_maps(split_maps, max_maps=None):
     return used.reset_index(drop=True)
 
 
-def load_egms(points, raw_dir):
-    """EGMs of all points, preprocessed per map. Returns egm, meta and the points rows, all
+def load_egms(points, raw_dir, n_steps=512):
+    """EGMs of all points (n_steps samples each), preprocessed per map. Returns egm, meta and the points rows, all
     three in the same row order.
 
     meta = all raw CARTO columns except the EGM samples (Label stays the original text), with
     the positions and orientations of the cohort, i.e. what LAB-GATr receives (the raw
     positions differ slightly from hers and the raw files have no orientations), + Map_file."""
-    preprocessor = EGMPreprocessor(fs=1000.0, n_steps=512, remove_points=False, keep_full=False)
+    preprocessor = EGMPreprocessor(fs=1000.0, n_steps=n_steps, remove_points=False, keep_full=False)
     egms, metas, ordered = [], [], []
     for i, (rows, raw) in enumerate(iter_raw_maps(points, raw_dir), 1):
         data = preprocessor.transform(raw)            # no point removed: 1:1 with rows
@@ -140,19 +146,25 @@ def main():
     print(used_maps.groupby(["Split", "Fold"]).agg(patients=("Patient_ID", "nunique"), maps=("Map", "size"),
                                                   points=("N_points", "sum"), STD=("N_STD", "sum")))
 
-    # 3-4. EGMs from the raw files, preprocessed per map (order = iter_raw_maps order)
-    print(f"Loading EGMs from {RAW_DIR}")
-    egm, meta, points = load_egms(points, RAW_DIR)
-    y = points["Label"].to_numpy(dtype=int)                 # = make_std_labels(raw), checked per map
-    split, fold = points["Split"].to_numpy(), points["Fold"].to_numpy()
-    print(f"  {len(egm)} EGMs, {int(y.sum())} STD")
-
     out = run_dir(RESULT_DIR, SPLIT_FILE)
     used_maps.to_csv(out / "split_maps.csv", index=False)
 
-    # 5-7. Model -> feature vector per EGM -> export
-    train_masks = fold_train_masks(split, fold)
+    egm, loaded_steps = None, None
     for name, make in EXTRACTORS.items():
+        # 3-4. EGMs from the raw files, preprocessed per map (order = iter_raw_maps order).
+        # Only loaded again when this model needs another EGM length than the previous one.
+        n_steps = N_STEPS.get(name, 512)
+        if n_steps != loaded_steps:
+            egm = None                                      # free the memory first
+            print(f"Loading EGMs from {RAW_DIR} ({n_steps} samples per EGM)")
+            egm, meta, rows = load_egms(points, RAW_DIR, n_steps)
+            loaded_steps = n_steps
+            y = rows["Label"].to_numpy(dtype=int)           # = make_std_labels(raw), checked per map
+            split, fold = rows["Split"].to_numpy(), rows["Fold"].to_numpy()
+            train_masks = fold_train_masks(split, fold)
+            print(f"  {len(egm)} EGMs, {int(y.sum())} STD")
+
+        # 5-7. Model -> feature vector per EGM -> export
         print(f"\n=== {name} ===")
         start = time.time()
         extractor = make(cohort)

@@ -194,7 +194,9 @@ class EGMPreprocessor:
         for k, i in enumerate(idx):
             if self.keep_full:
                 full.append(filtered[i].astype(np.float32))
-            out[k] = signal.resample(filtered[i], self.n_steps)
+            # Already the requested length (e.g. 2500 for CNN_2500): keep the filtered EGM as it is
+            out[k] = (filtered[i] if len(filtered[i]) == self.n_steps
+                      else signal.resample(filtered[i], self.n_steps))
 
         report["output"] = len(idx)
         return PreprocessedData(egm=out, meta=meta.iloc[idx].reset_index(drop=True), report=report,

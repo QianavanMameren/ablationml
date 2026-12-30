@@ -24,7 +24,7 @@ class EGMCNN(nn.Module):
         self.embedding = nn.Sequential(nn.Linear(c_in, embedding_dim), nn.ReLU())
         self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(embedding_dim, 1))
 
-    def embed(self, x):           # x: (B, channels, 512)
+    def embed(self, x):           # x: (B, channels, samples), any length
         return self.embedding(self.features(x))
 
     def forward(self, x):         # -> (B,) logits
@@ -43,7 +43,7 @@ class SinglePointCNN(FeatureExtractor):
         self.seed = seed
 
     def _inputs(self, egm, meta):
-        return (np.asarray(egm, dtype=np.float32) / self.scale)[:, None, :]    # (n, 1, 512)
+        return (np.asarray(egm, dtype=np.float32) / self.scale)[:, None, :]    # (n, 1, samples)
 
     def fit(self, egm, y, meta, val=None):
         torch.manual_seed(self.seed)
